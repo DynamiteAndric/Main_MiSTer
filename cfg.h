@@ -123,6 +123,7 @@ typedef struct {
 	uint16_t wiimote_gyro_timeout;
 	uint8_t wiimote_gyro;
 	uint8_t wiimote_filter;
+	char storage_priority[128];
 } cfg_t;
 
 extern cfg_t cfg;

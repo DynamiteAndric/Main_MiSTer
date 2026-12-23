@@ -131,6 +131,8 @@ int ScanDirectory(char* path, int mode, const char *extension, int options, cons
 void prefixGameDir(char *dir, size_t dir_len);
 int findGamesDir(char *dir, size_t dir_len);
 int findDocsDir(char *dir, size_t dir_len);
+void setStoragePriority(const char *list);
+const char *getStoragePriority();
 
 struct gameAssetValidator
 {

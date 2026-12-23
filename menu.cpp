@@ -8226,7 +8226,6 @@ void HandleUI(void)
 		OsdSetTitle("System Settings", OSD_ARROW_LEFT);
 		menumask = (1 << (MENU_SYSTEM_SUB_EXIT + 1)) - 1;
 
-		OsdWrite(m++);
 		sprintf(s, "       MiSTer v%s", version + 5);
 		{
 			char str[8] = {};
@@ -8250,11 +8249,14 @@ void HandleUI(void)
 			OsdWrite(m+2, s, 0, 0);
 		}
 
+		snprintf(s, 29, " Order: %s", getStoragePriority());
+
 		OsdWrite(m++, "");
 		if (getStorage(0))
 		{
 			OsdWrite(m++, "        Storage: USB");
 			m++;
+			OsdWrite(m++, s);
 			OsdWrite(m++, "      Switch to SD card", menusub == 0);
 		}
 		else
@@ -8263,12 +8265,14 @@ void HandleUI(void)
 			{
 				OsdWrite(m++, " No USB found, using SD card");
 				m++;
+				OsdWrite(m++, s);
 				OsdWrite(m++, "      Switch to SD card", menusub == 0);
 			}
 			else
 			{
 				OsdWrite(m++, "      Storage: SD card");
 				m++;
+				OsdWrite(m++, s);
 				OsdWrite(m++, "        Switch to USB", menusub == 0, !isUSBMounted());
 			}
 		}

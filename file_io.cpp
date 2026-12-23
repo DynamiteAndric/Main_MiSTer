@@ -1062,90 +1062,157 @@ uint64_t getFileSize(const char *name)
 	return st.st_size;
 }
 
+// Storage locations searched for games/docs folders.
+// USB drives come first, so a location below STORAGE_NETWORK is the USB drive number.
+enum
+{
+	STORAGE_USB_COUNT = 6,
+	STORAGE_NETWORK = STORAGE_USB_COUNT,
+	STORAGE_CIFS,
+	STORAGE_FAT,
+	STORAGE_COUNT
+};
+
+// Search order, highest priority first. Always holds every location exactly once.
+static uint8_t storage_order[STORAGE_COUNT] = { 0, 1, 2, 3, 4, 5, STORAGE_NETWORK, STORAGE_CIFS, STORAGE_FAT };
+
+static void storage_order_add(int location, int *count)
+{
+	for (int i = 0; i < *count; i++) if (storage_order[i] == location) return;
+	storage_order[(*count)++] = location;
+}
+
+static int storage_order_add_token(const char *token, int *count)
+{
+	if (!strcasecmp(token, "usb"))
+	{
+		for (int i = 0; i < STORAGE_USB_COUNT; i++) storage_order_add(i, count);
+	}
+	else if (!strncasecmp(token, "usb", 3) && token[3] >= '0' && token[3] < '0' + STORAGE_USB_COUNT && !token[4])
+	{
+		storage_order_add(token[3] - '0', count);
+	}
+	else if (!strcasecmp(token, "network")) storage_order_add(STORAGE_NETWORK, count);
+	else if (!strcasecmp(token, "cifs")) storage_order_add(STORAGE_CIFS, count);
+	else if (!strcasecmp(token, "fat")) storage_order_add(STORAGE_FAT, count);
+	else return 0;
+
+	return 1;
+}
+
+// Set the search order from a comma separated list. Locations missing in the list
+// are appended in the default order, so an empty list gives the default order.
+void setStoragePriority(const char *list)
+{
+	static const char *const defaults[] = { "usb", "network", "cifs", "fat" };
+
+	char str[256];
+	snprintf(str, sizeof(str), "%s", list);
+
+	int count = 0;
+	char *save = NULL;
+	for (char *token = strtok_r(str, ", \t", &save); token; token = strtok_r(NULL, ", \t", &save))
+	{
+		if (!storage_order_add_token(token, &count)) cfg_error("STORAGE_PRIORITY: unknown location '%s'", token);
+	}
+
+	for (const char *token : defaults) storage_order_add_token(token, &count);
+}
+
+// Current search order as a comma separated list.
+const char *getStoragePriority()
+{
+	static char str[64];
+	int len = 0;
+	int usb_left = STORAGE_USB_COUNT;
+
+	str[0] = 0;
+	for (int i = 0; i < STORAGE_COUNT; i++)
+	{
+		const char *sep = i ? "," : "";
+		int location = storage_order[i];
+
+		if (location < STORAGE_USB_COUNT)
+		{
+			// All remaining drives in ascending order are shown as a single "usb".
+			int run = 1;
+			while (run < usb_left && storage_order[i + run] < STORAGE_USB_COUNT && storage_order[i + run] > storage_order[i + run - 1]) run++;
+
+			if (run > 1 && run == usb_left)
+			{
+				len += snprintf(str + len, sizeof(str) - len, "%susb", sep);
+				i += run - 1;
+				usb_left = 0;
+			}
+			else
+			{
+				len += snprintf(str + len, sizeof(str) - len, "%susb%d", sep, location);
+				usb_left--;
+			}
+		}
+		else
+		{
+			const char *name = (location == STORAGE_NETWORK) ? "network" : (location == STORAGE_CIFS) ? "cifs" : "fat";
+			len += snprintf(str + len, sizeof(str) - len, "%s%s", sep, name);
+		}
+	}
+
+	return str;
+}
+
 static int findPrefixDir(const char *prefix, bool no_prefix_check, char *dir, size_t dir_len)
 {
-	// Searches for the core's folder in the following order:
-	// /media/usb<0..5>/<dir>          (only if no_prefix_check)
-	// /media/usb<0..5>/<prefix>/<dir>
-	// /media/network/<dir>            (only if no_prefix_check)
-	// /media/network/<prefix>/<dir>
-	// /media/fat/cifs/<dir>           (only if no_prefix_check)
-	// /media/fat/cifs/<prefix>/<dir>
-	// /media/fat/<dir>                (only if no_prefix_check)
-	// /media/fat/<prefix>/<dir>
+	// Searches for the core's folder in every storage location, in the order given by
+	// storage_priority in MiSTer.ini. Default order:
+	// /media/usb<0..5>
+	// /media/network
+	// /media/fat/cifs
+	// /media/fat
+	//
+	// In each location the following folders are checked:
+	// <location>/<dir>                (only if no_prefix_check)
+	// <location>/<prefix>/<dir>
 	//
 	// no_prefix_check enables the legacy layout where system folders lived
 	// directly at the storage root (e.g. /media/fat/SNES). That layout is
 	// no longer recommended; prefer <prefix>/<dir>.
 	static char temp_dir[1024];
 
-	// Usb<0..5>
-	for (int x = 0; x < 6; x++) {
-		if (no_prefix_check) {
-			snprintf(temp_dir, 1024, "%s%d/%s", "../usb", x, dir);
-			if (isPathDirectory(temp_dir)) {
-				printf("Found USB dir: %s\n", temp_dir);
-				strncpy(dir, temp_dir, dir_len);
+	for (int i = 0; i < STORAGE_COUNT; i++)
+	{
+		int location = storage_order[i];
+
+		// Paths are relative to the root storage.
+		char base[32] = {};
+		const char *name = "";
+		if (location < STORAGE_USB_COUNT)
+		{
+			snprintf(base, sizeof(base), "../usb%d/", location);
+			name = "USB ";
+		}
+		else if (location == STORAGE_NETWORK)
+		{
+			strcpy(base, "../network/");
+			name = "network ";
+		}
+		else if (location == STORAGE_CIFS)
+		{
+			strcpy(base, CIFS_DIR "/");
+			name = "CIFS ";
+		}
+
+		for (int use_prefix = no_prefix_check ? 0 : 1; use_prefix < 2; use_prefix++)
+		{
+			if (use_prefix) snprintf(temp_dir, sizeof(temp_dir), "%s%s/%s", base, prefix, dir);
+			else snprintf(temp_dir, sizeof(temp_dir), "%s%s", base, dir);
+
+			if (isPathDirectory(temp_dir))
+			{
+				printf("Found %sdir: %s\n", name, temp_dir);
+				snprintf(dir, dir_len, "%s", temp_dir);
 				return 1;
 			}
 		}
-
-		snprintf(temp_dir, 1024, "%s%d/%s/%s", "../usb", x, prefix, dir);
-		if (isPathDirectory(temp_dir)) {
-			printf("Found USB dir: %s\n", temp_dir);
-			strncpy(dir, temp_dir, dir_len);
-			return 1;
-		}
-	}
-
-	// Network share in /media/network/
-	if (no_prefix_check) {
-		snprintf(temp_dir, 1024, "%s/%s", "../network", dir);
-		if (isPathDirectory(temp_dir)) {
-			printf("Found network dir: %s\n", temp_dir);
-			strncpy(dir, temp_dir, dir_len);
-			return 1;
-		}
-	}
-
-	// Network share in /media/network/<prefix>
-	snprintf(temp_dir, 1024, "%s/%s/%s", "../network", prefix, dir);
-	if (isPathDirectory(temp_dir)) {
-		printf("Found network dir: %s\n", temp_dir);
-		strncpy(dir, temp_dir, dir_len);
-		return 1;
-	}
-
-	// CIFS_DIR directory in /media/fat/cifs
-	if (no_prefix_check) {
-		snprintf(temp_dir, 1024, "%s/%s", CIFS_DIR, dir);
-		if (isPathDirectory(temp_dir)) {
-			printf("Found CIFS dir: %s\n", temp_dir);
-			strncpy(dir, temp_dir, dir_len);
-			return 1;
-		}
-	}
-
-	// CIFS_DIR/<prefix> directory in /media/fat/cifs/<prefix>
-	snprintf(temp_dir, 1024, "%s/%s/%s", CIFS_DIR, prefix, dir);
-	if (isPathDirectory(temp_dir)) {
-		printf("Found CIFS dir: %s\n", temp_dir);
-		strncpy(dir, temp_dir, dir_len);
-		return 1;
-	}
-
-	// media/fat
-	if (no_prefix_check && isPathDirectory(dir)) {
-		printf("Found existing: %s\n", dir);
-		return 1;
-	}
-
-	// media/fat/<prefix>
-	snprintf(temp_dir, 1024, "%s/%s", prefix, dir);
-	if (isPathDirectory(temp_dir)) {
-		printf("Found dir: %s\n", temp_dir);
-		strncpy(dir, temp_dir, dir_len);
-		return 1;
 	}
 
 	return 0;

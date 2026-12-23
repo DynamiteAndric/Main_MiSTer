@@ -153,6 +153,7 @@ static const ini_var_t ini_vars[] =
 	{ "KEYBOARD_AS_JOYSTICK", (void*)(cfg.keyboard_as_joystick), HEX32ARR, 0, 0xFFFFFFFF },
 	{ "SANITY_CHECK", (void *)(&(cfg.sanity_check)), UINT8, 0, 1 },
 	{ "REMEMBER_LAST_CORE", (void *)(&(cfg.remember_last_core)), UINT8, 0, 1 },
+	{ "STORAGE_PRIORITY", (void*)(&(cfg.storage_priority)), STRING, 0, sizeof(cfg.storage_priority) - 1 },
 };
 
 static const int nvars = (int)(sizeof(ini_vars) / sizeof(ini_var_t));
@@ -670,6 +671,7 @@ void cfg_parse()
 		}
 	}
 
+	setStoragePriority(cfg.storage_priority);
 }
 
 bool cfg_has_video_sections()
